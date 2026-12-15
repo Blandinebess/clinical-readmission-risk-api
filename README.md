@@ -1,10 +1,14 @@
-# 🏥 Clinical 30-Day Hospital Readmission Risk API
+# Clinical Readmission Risk Prediction API
 
-A production-ready RESTful microservice built with **FastAPI** and **Scikit-Learn** to predict 30-day hospital readmission risk based on clinical patient features. Designed for healthcare informatics workflows with built-in input validation, error handling, and automated unit test coverage.
-## 🐳 Running with Docker
+A containerized REST API built with **FastAPI**, **scikit-learn**, and **SHAP** that predicts 30-day patient hospital readmission risk, recommends a discharge protocol, and returns feature-level SHAP explainability values.
 
-You can containerize and run the API in an isolated environment without setting up a local Python virtual environment.
+## Tech Stack
+- **Backend & API:** Python 3.10, FastAPI, Uvicorn, Pydantic
+- **Machine Learning & Explainability:** scikit-learn, SHAP, pandas, numpy, joblib
+- **Testing & DevOps:** pytest, Starlette `TestClient`, Docker (`python:3.10-slim`), GitHub Actions
 
-### 1. Build the Docker Image
-```bash
-docker build -t readmission-api .
+## Quick Start (Docker)
+
+1. **Build the Docker image:**
+   ```bash
+   docker build -t clinical-readmission-api .
