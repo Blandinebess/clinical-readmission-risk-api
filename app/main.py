@@ -1,71 +1,89 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+import traceback
 import joblib
 import pandas as pd
 import numpy as np
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
-app = FastAPI(
-    title="Clinical Readmission Risk & Interpretability API",
-    description="API for predicting hospital readmission risk and providing SHAP-based feature importance explanations.",
-    version="2.0.0"
-)
+app = FastAPI()
 
-# Load trained model and SHAP explainer
+model = None
+explainer = None
+
+# Load model and explainer artifacts
 try:
     model = joblib.load("model.joblib")
     explainer = joblib.load("explainer.joblib")
 except Exception as e:
-    model = None
-    explainer = None
+    print(f"Error loading model or explainer artifacts: {e}")
 
-class PatientData(BaseModel):
-    age: int = Field(..., ge=0, le=120, example=65)
-    num_lab_procedures: int = Field(..., ge=0, example=45)
-    num_medications: int = Field(..., ge=0, example=12)
-    time_in_hospital: int = Field(..., ge=1, example=4)
-    number_diagnoses: int = Field(..., ge=1, example=5)
 
 @app.get("/")
-def read_root():
-    return {
-        "service": "Clinical Readmission Risk API",
-        "status": "active",
-        "model_loaded": model is not None
-    }
+def health_check():
+    return {"status": "online"}
+
+
+# 4-Feature Pydantic schema
+class PatientData(BaseModel):
+    age: float = Field(..., ge=0, le=120)
+    bmi: float = Field(..., gt=0)
+    systolic_bp: float = Field(..., gt=0)
+    num_previous_admissions: float = Field(..., ge=0)
+
 
 @app.post("/predict")
-def predict_readmission(patient: PatientData):
+def predict(data: PatientData):
     if model is None or explainer is None:
-        raise HTTPException(status_code=500, detail="Model or explainer artifact not loaded.")
-    
-    # Format input data
-    input_df = pd.DataFrame([patient.model_dump()])
-    
-    # Calculate probability and prediction
-    prob_readmission = float(model.predict_proba(input_df)[0][1])
-    prediction = int(model.predict(input_df)[0])
-    
-    # Determine risk category
-    if prob_readmission >= 0.7:
-        risk_category = "High Risk"
-    elif prob_readmission >= 0.4:
-        risk_category = "Moderate Risk"
-    else:
-        risk_category = "Low Risk"
-        
-    # Calculate SHAP values for clinical interpretability
-    shap_values = explainer(input_df)
-    # Get SHAP impact values for class 1 (readmission)
-    if len(shap_values.values.shape) == 3:
-        feature_impacts = shap_values.values[0, :, 1].tolist()
-    else:
-        feature_impacts = shap_values.values[0].tolist()
-        
-    feature_importance = dict(zip(input_df.columns, feature_impacts))
-    
-    return {
-        "readmission_predicted": bool(prediction),
-        "readmission_risk_score": round(prob_readmission, 4),
-        "risk_category": risk_category,
-        "feature_contributions": feature_importance
-    }
+        raise HTTPException(
+            status_code=503,
+            detail="Model or explainer artifact is not loaded. Generate valid model.joblib and explainer.joblib files first.",
+        )
+
+    try:
+        # Convert incoming request to DataFrame
+        df = pd.DataFrame([data.model_dump()])
+
+        # Automatically fill in any model features not provided in the 4-feature request
+        if hasattr(model, "feature_names_in_"):
+            for col in model.feature_names_in_:
+                if col not in df.columns:
+                    df[col] = 0.0  # Default value for background features
+            df = df[model.feature_names_in_]
+
+        # Risk score calculation
+        prob = model.predict_proba(df)[0][1]
+        prob_pct = round(float(prob) * 100, 2)
+        risk_level = "HIGH RISK OF READMISSION" if prob >= 0.5 else "LOW/MODERATE RISK"
+
+        # Calculate SHAP values safely
+        shap_vals = explainer(df)
+        if hasattr(shap_vals, "values"):
+            raw_vals = shap_vals.values
+        else:
+            raw_vals = np.array(shap_vals)
+
+        if raw_vals.ndim == 3:  # Binary classification shape: (1, features, 2)
+            values_array = raw_vals[0, :, 1]
+        elif raw_vals.ndim == 2:  # Single output shape: (1, features)
+            values_array = raw_vals[0]
+        else:
+            values_array = raw_vals.flatten()
+
+        feature_contributions = {
+            col: float(val) for col, val in zip(df.columns, values_array)
+        }
+
+        return {
+            "readmission_probability_pct": prob_pct,
+            "risk_level": risk_level,
+            "recommended_care_plan": (
+                "Enroll patient in intensive protocol."
+                if prob >= 0.5
+                else "Standard discharge protocol."
+            ),
+            "shap_explanation": feature_contributions,
+        }
+
+    except Exception as err:
+        error_msg = f"{type(err).__name__}: {str(err)}\n{traceback.format_exc()}"
+        raise HTTPException(status_code=500, detail=error_msg)
