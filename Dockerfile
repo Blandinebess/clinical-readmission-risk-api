@@ -1,18 +1,19 @@
-# 1. Official lightweight Python image
 FROM python:3.10-slim
 
-# 2. Set directory inside container
 WORKDIR /app
 
-# 3. Install requirements
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Upgrade pip first
+RUN pip install --no-cache-dir --upgrade pip
 
-# 4. Copy app code and trained model
+# Install heavy foundational numerical libraries first
+RUN pip install --no-cache-dir numpy pandas scipy joblib pydantic
+
+# Install remaining app and ML packages next
+RUN pip install --no-cache-dir scikit-learn fastapi uvicorn shap pytest httpx
+
+# Copy application code and model artifacts
 COPY . .
 
-# 5. Expose port 8000
 EXPOSE 8000
 
-# 6. Run FastAPI application
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
