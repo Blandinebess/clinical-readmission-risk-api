@@ -1,0 +1,21 @@
+﻿name: Docker Build and Pytest
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t clinical-readmission-api .
+
+      - name: Run pytest inside Docker container
+        run: docker run --rm clinical-readmission-api python -m pytest -v
