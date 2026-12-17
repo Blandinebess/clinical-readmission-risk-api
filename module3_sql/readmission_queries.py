@@ -77,3 +77,98 @@ def readmission_rate_by_prior_admissions(conn: sqlite3.Connection, min_prior_adm
     if total_count == 0:
         return 0.0
     return round(float(avg_rate), 3)
+
+def high_bp_readmissions(
+    conn: sqlite3.Connection, min_systolic_bp: int
+) -> list[tuple[int, int, int]]:
+    """Return (admission_id, patient_id, systolic_bp) for 30-day readmissions
+    where patient systolic_bp >= min_systolic_bp, ordered by admission_id ASC.
+    """
+    if min_systolic_bp <= 0:
+        raise ValueError("min_systolic_bp must be positive.")
+
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        """
+        SELECT a.admission_id, a.patient_id, p.systolic_bp
+        FROM admissions a
+        JOIN patients p ON a.patient_id = p.patient_id
+        WHERE p.systolic_bp >= ?
+          AND a.readmitted_30d = 1
+        ORDER BY a.admission_id ASC
+        """,
+        (min_systolic_bp,),
+    ).fetchall()
+
+    return [(int(r[0]), int(r[1]), int(r[2])) for r in rows]
+
+import sys
+from pathlib import Path
+
+# Allow importing clinical_rules from module2_testing when running inside module3_sql
+_MODULE2_DIR = Path(__file__).resolve().parent.parent / "module2_testing"
+if str(_MODULE2_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODULE2_DIR))
+
+from clinical_rules import followup_window_days
+
+
+def build_high_bp_followup_plan(
+    conn: sqlite3.Connection, min_systolic_bp: int
+) -> list[tuple[int, int, int, int]]:
+    """Return (admission_id, patient_id, systolic_bp, followup_days)
+    for 30-day readmissions with systolic_bp >= min_systolic_bp.
+    """
+    rows = high_bp_readmissions(conn, min_systolic_bp)
+    cursor = conn.cursor()
+    plan: list[tuple[int, int, int, int]] = []
+
+    for admission_id, patient_id, systolic_bp in rows:
+        prior_row = cursor.execute(
+            "SELECT prior_admissions FROM admissions WHERE admission_id = ?",
+            (admission_id,),
+        ).fetchone()
+        prior_admissions = int(prior_row[0]) if prior_row else 0
+
+        days = followup_window_days(
+            risk_level="HIGH",
+            prior_admissions=prior_admissions,
+        )
+        plan.append((admission_id, patient_id, systolic_bp, days))
+
+    return plan
+from clinical_rules import followup_window_days, classify_bp
+
+def patient_readmission_summary(
+    conn: sqlite3.Connection,
+) -> list[tuple[int, int, int]]:
+    """Return (patient_id, readmission_count, max_systolic_bp) for every patient,
+    ordered by patient_id ASC.
+    """
+    cursor = conn.cursor()
+    rows = cursor.execute(
+        """
+        SELECT
+            p.patient_id,
+            COALESCE(SUM(a.readmitted_30d), 0) AS readmission_count,
+            p.systolic_bp AS max_systolic_bp
+        FROM patients p
+        LEFT JOIN admissions a ON p.patient_id = a.patient_id
+        GROUP BY p.patient_id, p.systolic_bp
+        ORDER BY p.patient_id ASC
+        """
+    ).fetchall()
+
+    return [(int(r[0]), int(r[1]), int(r[2])) for r in rows]
+
+def patient_bp_summary(
+    conn: sqlite3.Connection,
+) -> list[tuple[int, int, int, str]]:
+    """Return (patient_id, readmission_count, max_systolic_bp, bp_category)
+    for every patient, ordered by patient_id ASC.
+    """
+    base_rows = patient_readmission_summary(conn)
+    return [
+        (patient_id, readmission_count, max_bp, classify_bp(max_bp))
+        for patient_id, readmission_count, max_bp in base_rows
+    ]
