@@ -1,14 +1,23 @@
-# Clinical Readmission Risk Prediction API
+# Clinical Readmission Risk Prediction & Informatics Pipeline
 
-A containerized REST API built with **FastAPI**, **scikit-learn**, and **SHAP** that predicts 30-day patient hospital readmission risk, recommends a discharge protocol, and returns feature-level SHAP explainability values.
+A test-driven healthcare informatics repository combining a **SQLite clinical data pipeline** (risk-stratified follow-up logic, cohort queries, and JSON export) with a **FastAPI + scikit-learn + SHAP** readmission risk prediction API.
 
 ## Tech Stack
-- **Backend & API:** Python 3.10, FastAPI, Uvicorn, Pydantic
+- **Data Pipeline & SQL:** Python 3.13, `sqlite3`, `json`, `pathlib`
+- **Backend & API:** Python 3.10+, FastAPI, Uvicorn, Pydantic
 - **Machine Learning & Explainability:** scikit-learn, SHAP, pandas, numpy, joblib
-- **Testing & DevOps:** pytest, Starlette `TestClient`, Docker (`python:3.10-slim`), GitHub Actions
+- **Testing & DevOps:** `pytest` (including `tmp_path` file I/O tests), Starlette `TestClient`, Docker (`python:3.10-slim`), GitHub Actions
 
-## Quick Start (Docker)
+## Current Project Structure
 
-1. **Build the Docker image:**
-   ```bash
+```text
+health informatic and AI/
+├── module3_sql/
+│   ├── readmission_queries.py       # SQLite schema, seeding, cohort queries, follow-up & JSON export
+│   └── test_readmission_queries.py  # 14/14 passing pytest unit & edge-case tests
+├── app/                             # FastAPI service layer (API & SHAP inference)
+├── models/                          # Serialized scikit-learn artifacts (.joblib)
+├── Dockerfile
+├── requirements.txt
+└── README.md
    docker build -t clinical-readmission-api .
