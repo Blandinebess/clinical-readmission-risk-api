@@ -1,4 +1,14 @@
 import sqlite3
+import sys
+import json
+from pathlib import Path
+
+# Allow importing clinical_rules from module2_testing when running inside module3_sql
+_MODULE2_DIR = Path(__file__).resolve().parent.parent / "module2_testing"
+if str(_MODULE2_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODULE2_DIR))
+
+from clinical_rules import classify_bp, followup_window_days
 
 
 def create_clinical_schema(conn: sqlite3.Connection) -> None:
@@ -58,7 +68,9 @@ def seed_sample_data(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def readmission_rate_by_prior_admissions(conn: sqlite3.Connection, min_prior_admissions: int) -> float:
+def readmission_rate_by_prior_admissions(
+    conn: sqlite3.Connection, min_prior_admissions: int
+) -> float:
     """Return 30-day readmission rate (0.0 to 1.0) for admissions with prior_admissions >= threshold."""
     if min_prior_admissions < 0:
         raise ValueError("min_prior_admissions cannot be negative.")
@@ -77,6 +89,7 @@ def readmission_rate_by_prior_admissions(conn: sqlite3.Connection, min_prior_adm
     if total_count == 0:
         return 0.0
     return round(float(avg_rate), 3)
+
 
 def high_bp_readmissions(
     conn: sqlite3.Connection, min_systolic_bp: int
@@ -101,16 +114,6 @@ def high_bp_readmissions(
     ).fetchall()
 
     return [(int(r[0]), int(r[1]), int(r[2])) for r in rows]
-
-import sys
-from pathlib import Path
-
-# Allow importing clinical_rules from module2_testing when running inside module3_sql
-_MODULE2_DIR = Path(__file__).resolve().parent.parent / "module2_testing"
-if str(_MODULE2_DIR) not in sys.path:
-    sys.path.insert(0, str(_MODULE2_DIR))
-
-from clinical_rules import followup_window_days
 
 
 def build_high_bp_followup_plan(
@@ -137,7 +140,7 @@ def build_high_bp_followup_plan(
         plan.append((admission_id, patient_id, systolic_bp, days))
 
     return plan
-from clinical_rules import followup_window_days, classify_bp
+
 
 def patient_readmission_summary(
     conn: sqlite3.Connection,
@@ -161,6 +164,7 @@ def patient_readmission_summary(
 
     return [(int(r[0]), int(r[1]), int(r[2])) for r in rows]
 
+
 def patient_bp_summary(
     conn: sqlite3.Connection,
 ) -> list[tuple[int, int, int, str]]:
@@ -172,3 +176,38 @@ def patient_bp_summary(
         (patient_id, readmission_count, max_bp, classify_bp(max_bp))
         for patient_id, readmission_count, max_bp in base_rows
     ]
+
+def format_patient_summaries(
+    conn: sqlite3.Connection,
+) -> list[dict]:
+    """Convert patient_bp_summary rows into dictionaries with follow-up windows."""
+    rows = patient_bp_summary(conn)
+    records: list[dict] = []
+
+    for patient_id, readmission_count, max_bp, bp_category in rows:
+        risk_level = "HIGH" if bp_category == "HIGH" else "MODERATE"
+        followup_days = followup_window_days(
+            risk_level=risk_level,
+            prior_admissions=readmission_count,
+        )
+        records.append(
+            {
+                "patient_id": patient_id,
+                "readmission_count": readmission_count,
+                "max_systolic_bp": max_bp,
+                "bp_category": bp_category,
+                "followup_days": followup_days,
+            }
+        )
+
+    return records
+
+def export_patient_summaries_json(
+    conn: sqlite3.Connection,
+    output_path: str | Path,
+) -> Path:
+    """Write formatted patient summaries to a JSON file and return its Path."""
+    path = Path(output_path)
+    records = format_patient_summaries(conn)
+    path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    return path

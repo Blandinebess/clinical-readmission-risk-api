@@ -1,14 +1,18 @@
 import sqlite3
 import pytest
+import json
 from readmission_queries import (
-    create_clinical_schema,
-    seed_sample_data,
-    readmission_rate_by_prior_admissions,
-    high_bp_readmissions,
     build_high_bp_followup_plan,
-    patient_readmission_summary,
+    create_clinical_schema,
+    format_patient_summaries,
+    high_bp_readmissions,
     patient_bp_summary,
+    patient_readmission_summary,
+    readmission_rate_by_prior_admissions,
+    seed_sample_data,
+    export_patient_summaries_json
 )
+
 
 def _setup_db():
     conn = sqlite3.connect(":memory:")
@@ -56,11 +60,13 @@ def test_high_bp_readmissions_invalid_bp():
     with pytest.raises(ValueError):
         high_bp_readmissions(conn, 0)
     conn.close()
-    
+
+
 def test_high_bp_readmissions_no_matches():
     conn = _setup_db()
     assert high_bp_readmissions(conn, 200) == []
     conn.close()
+
 
 def test_build_high_bp_followup_plan():
     conn = _setup_db()
@@ -89,6 +95,7 @@ def test_build_high_bp_followup_plan_three_day_window():
     assert (106, 1, 148, 3) in result
     conn.close()
 
+
 def test_patient_readmission_summary():
     conn = _setup_db()
     # Patient 1: 2 readmissions (101, 105), BP 148
@@ -103,6 +110,7 @@ def test_patient_readmission_summary():
     ]
     conn.close()
 
+
 def test_patient_bp_summary():
     conn = _setup_db()
     assert patient_bp_summary(conn) == [
@@ -111,4 +119,42 @@ def test_patient_bp_summary():
         (3, 1, 136, "ELEVATED"),
         (4, 0, 112, "NORMAL"),
     ]
+    conn.close()
+
+
+def test_format_patient_summaries():
+    conn = _setup_db()
+    records = format_patient_summaries(conn)
+    assert records[0] == {
+        "patient_id": 1,
+        "readmission_count": 2,
+        "max_systolic_bp": 148,
+        "bp_category": "HIGH",
+        "followup_days": 2,
+    }
+    assert len(records) == 4
+    assert all("followup_days" in row for row in records)
+    conn.close()
+
+def test_patient_summaries_empty_db():
+    conn = sqlite3.connect(":memory:")
+    create_clinical_schema(conn)
+
+    assert patient_readmission_summary(conn) == []
+    assert patient_bp_summary(conn) == []
+    assert format_patient_summaries(conn) == []
+
+    conn.close()
+
+def test_export_patient_summaries_json(tmp_path):
+    conn = _setup_db()
+    out_file = tmp_path / "patient_summaries.json"
+
+    returned_path = export_patient_summaries_json(conn, out_file)
+    data = json.loads(returned_path.read_text(encoding="utf-8"))
+
+    assert returned_path == out_file
+    assert len(data) == 4
+    assert data[0]["bp_category"] == "HIGH"
+    assert data[0]["followup_days"] == 2
     conn.close()
